@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "project": "signal-drift",
+  "version": "0.9.4",
+  "title": "New lighting pass",
+  "summary": "The lighting pass is in, and a crash on quit no longer corrupts the save. Photo mode is behind a new key.",
+  "date": "2026-12-06T18:30:00.000Z",
+  "url": "https://github.com/trench9studios/signal-drift/releases/tag/v0.9.4",
+  "thumbnail": "https://raw.githubusercontent.com/trench9studios/signal-drift/main/.github/promo/0.9.4.png",
+  "major": false,
+  "sections": {
+    "added": [
+      "**Photo mode** — free camera with 12 film-stock filters, bound to P by default",
+      "Per-scene ambient sound bus, with a volume slider under Settings → Audio"
+    ],
+    "changed": [
+      "Lighting bakes per room instead of per level; rooms load about 40% faster",
+      "Saves move to `saves/v3/`; v2 saves are migrated on first launch"
+    ],
+    "fixed": [
+      "Crash on quit no longer leaves a half-written save behind",
+      "Lens flare no longer renders through walls in the east wing",
+      "Controller rumble no longer sticks after pausing mid-cutscene"
+    ],
+    "removed": [
+      "The `--legacy-lighting` launch flag, which is now a no-op"
+    ]
+  }
+}

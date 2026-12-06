@@ -1,0 +1,26 @@
+{
+  "name": "trench9-changelog-bot",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Discord changelog bot for Trench 9 Studios projects. Skeleton: config, schema and examples only.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "tail": "wrangler tail",
+    "db:init": "wrangler d1 execute trench9-changelog --remote --file=schema/db.sql",
+    "db:init:local": "wrangler d1 execute trench9-changelog --local --file=schema/db.sql"
+  },
+  "dependencies": {
+    "discord-interactions": "^4.4.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.171.0"
+  }
+}

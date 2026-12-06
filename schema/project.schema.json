@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trench9.example/schema/project.json",
+  "title": "Project",
+  "description": "One project the bot posts changelogs for, and where they go. Stored in D1 (projects table); this file is the shape used by config/projects.example.json and by the seed script.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "displayName", "source", "channelId", "color"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "Slug used by commands and by entry.project. Never change it once entries are posted."
+    },
+    "displayName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "Shown as the embed author name and in footer/titles."
+    },
+    "repo": {
+      "type": ["string", "null"],
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+      "description": "GitHub repository in owner/name form. Required when source is github_releases; null for manual projects. Unique per project."
+    },
+    "source": {
+      "enum": ["github_releases", "manual"],
+      "description": "github_releases: posts are triggered by that repo's release webhook. manual: posts come from /changelog post."
+    },
+    "channelId": {
+      "type": "string",
+      "pattern": "^[0-9]{17,20}$",
+      "description": "Discord channel snowflake. Right-click the channel with Developer Mode on -> Copy Channel ID."
+    },
+    "color": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}$",
+      "description": "Per-project embed colour. Converted to the integer Discord wants (0xRRGGBB) at post time."
+    },
+    "iconUrl": {
+      "type": ["string", "null"],
+      "pattern": "^https://",
+      "maxLength": 512,
+      "description": "Square PNG, 128-256 px. Rendered as the embed author icon."
+    },
+    "pingRoleId": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9]{17,20}$",
+      "description": "Role mentioned only when an entry has major: true."
+    }
+  }
+}

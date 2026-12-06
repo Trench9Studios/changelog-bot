@@ -1,0 +1,25 @@
+{
+  "$schema": "../schema/project.schema.json",
+  "projects": [
+    {
+      "id": "signal-drift",
+      "displayName": "Signal Drift",
+      "repo": "trench9studios/signal-drift",
+      "source": "github_releases",
+      "channelId": "1180000000000000001",
+      "color": "#3399FF",
+      "iconUrl": "https://raw.githubusercontent.com/trench9studios/signal-drift/main/.github/icon-256.png",
+      "pingRoleId": "1180000000000000002"
+    },
+    {
+      "id": "studio-tools",
+      "displayName": "Trench 9 Tools",
+      "repo": null,
+      "source": "manual",
+      "channelId": "1180000000000000003",
+      "color": "#E8A33D",
+      "iconUrl": null,
+      "pingRoleId": null
+    }
+  ]
+}

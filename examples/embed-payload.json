@@ -1,0 +1,44 @@
+{
+  "allowed_mentions": { "parse": [] },
+  "embeds": [
+    {
+      "author": {
+        "name": "Signal Drift",
+        "icon_url": "https://raw.githubusercontent.com/trench9studios/signal-drift/main/.github/icon-256.png"
+      },
+      "title": "New lighting pass · v0.9.4",
+      "url": "https://github.com/trench9studios/signal-drift/releases/tag/v0.9.4",
+      "description": "The lighting pass is in, and a crash on quit no longer corrupts the save. Photo mode is behind a new key.",
+      "color": 3381759,
+      "thumbnail": {
+        "url": "https://raw.githubusercontent.com/trench9studios/signal-drift/main/.github/promo/0.9.4.png"
+      },
+      "fields": [
+        {
+          "name": "Added",
+          "value": "• **Photo mode** — free camera with 12 film-stock filters, bound to P by default\n• Per-scene ambient sound bus, with a volume slider under Settings → Audio",
+          "inline": false
+        },
+        {
+          "name": "Changed",
+          "value": "• Lighting bakes per room instead of per level; rooms load about 40% faster\n• Saves move to `saves/v3/`; v2 saves are migrated on first launch",
+          "inline": false
+        },
+        {
+          "name": "Fixed",
+          "value": "• Crash on quit no longer leaves a half-written save behind\n• Lens flare no longer renders through walls in the east wing\n• Controller rumble no longer sticks after pausing mid-cutscene",
+          "inline": false
+        },
+        {
+          "name": "Removed",
+          "value": "• The `--legacy-lighting` launch flag, which is now a no-op",
+          "inline": false
+        }
+      ],
+      "footer": {
+        "text": "Trench 9 Studios · changelog"
+      },
+      "timestamp": "2026-12-06T18:30:00.000Z"
+    }
+  ]
+}

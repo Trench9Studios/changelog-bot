@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trench9.example/schema/changelog-entry.json",
+  "title": "Changelog entry",
+  "description": "The one normalised shape the renderer and the poster agree on. Both sources produce it: a GitHub release (body parsed into sections) and /changelog post. Limits here are set below Discord's embed caps on purpose — see the plan, section 3.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "project", "version", "title", "summary", "date"],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "project": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "Project slug. The bot looks this up first, then falls back to the GitHub repo in the webhook payload."
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[0-9A-Za-z][0-9A-Za-z.+_-]*$",
+      "description": "Tag or version without a leading v, e.g. \"0.9.4\". Rendered as \"v0.9.4\" in the title."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 100,
+      "description": "Release name / headline. Becomes the embed title, so no version and no project name in here."
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 280,
+      "description": "One or two sentences, embed description. Discord allows 4096; we cap at 280 so the card stays scannable."
+    },
+    "date": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 UTC. Becomes the embed timestamp (release published_at, or now for manual posts)."
+    },
+    "url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://",
+      "maxLength": 512,
+      "description": "Link to the full entry: release html_url, or the changelog page. Becomes the embed title link."
+    },
+    "thumbnail": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://",
+      "maxLength": 512,
+      "description": "Optional square art for a big release, 256 px. Rendered as the embed thumbnail (top-right)."
+    },
+    "major": {
+      "type": "boolean",
+      "default": false,
+      "description": "true pings the project's pingRoleId, once, in the same message."
+    },
+    "sections": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Grouped change lists. Empty or missing sections are dropped, not rendered empty.",
+      "properties": {
+        "added": { "$ref": "#/$defs/bullets" },
+        "changed": { "$ref": "#/$defs/bullets" },
+        "fixed": { "$ref": "#/$defs/bullets" },
+        "removed": { "$ref": "#/$defs/bullets" }
+      }
+    }
+  },
+  "$defs": {
+    "bullets": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "One line. Discord markdown allowed (**bold**, `code`, [link](url)). No leading bullet character — the renderer adds it."
+      }
+    }
+  }
+}
