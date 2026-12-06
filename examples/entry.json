@@ -6,7 +6,7 @@
   "summary": "The lighting pass is in, and a crash on quit no longer corrupts the save. Photo mode is behind a new key.",
   "date": "2026-12-06T18:30:00.000Z",
   "url": "https://github.com/trench9studios/signal-drift/releases/tag/v0.9.4",
-  "thumbnail": "https://raw.githubusercontent.com/trench9studios/signal-drift/main/.github/promo/0.9.4.png",
+  "thumbnail": "https://github.com/trench9studios/signal-drift/releases/download/v0.9.4/promo-0.9.4.png",
   "major": false,
   "sections": {
     "added": [

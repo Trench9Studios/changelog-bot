@@ -3,48 +3,52 @@
 A Discord bot that posts changelogs for Trench 9 Studios projects as one rich
 embed per release, routed to that project's own channel.
 
-**Status: skeleton only.** This commit is configuration, schema and examples.
-There is no bot logic yet — `src/index.ts` is a stub that answers `/health` and
-returns 501 everywhere else. The design it implements is in the plan artifact
-"Changelog Bot — Plan".
+**Status: steps 1–2 of six** (build order in the "Changelog Bot — Plan" artifact).
+`/interactions` verifies Discord's Ed25519 signature and answers the `PING`
+handshake; `src/entry.ts` turns a GitHub release body into a schema-valid entry.
+Not built yet: the embed renderer (3), storage and posting (4), the slash
+commands (5) and the failure paths (6). A signed command gets an ephemeral
+"not wired up yet" instead of hanging.
 
 ## Shape of the thing
 
 A single Cloudflare Worker with two HTTP routes and no gateway connection:
 
-| Route                   | Called by        | Verifies                            |
-| ----------------------- | ---------------- | ----------------------------------- |
-| `POST /interactions`    | Discord          | `X-Signature-Ed25519` (public key)  |
-| `POST /webhooks/github` | GitHub releases  | `X-Hub-Signature-256` (HMAC secret) |
-| `GET /health`           | you              | —                                   |
+| Route                   | Called by       | Verifies                           | State                          |
+| ----------------------- | --------------- | ---------------------------------- | ------------------------------ |
+| `POST /interactions`    | Discord         | `X-Signature-Ed25519` (public key) | PING + verification done; commands in step 5 |
+| `POST /webhooks/github` | GitHub releases | `X-Hub-Signature-256` (HMAC secret) | 501 until step 4               |
+| `GET /health`           | you             | —                                  | done                           |
 
-Changelog entries come from GitHub Releases. Publishing a release fires the
+Changelog entries come from GitHub Releases. Publishing a release will fire the
 webhook, the Worker renders an embed and posts it to the project's channel with
-the bot token. `/changelog` slash commands cover preview, manual posting,
-listing and project setup.
+the bot token.
 
 ## Layout
 
 ```
-wrangler.toml              Worker config: public vars, D1 binding
-.dev.vars.example          the two secrets, names only (copy to .dev.vars)
+wrangler.toml                  Worker config: public vars, D1 binding
+.dev.vars.example              the two secrets, names only (copy to .dev.vars)
 config/projects.example.json   example project -> channel mappings
-schema/db.sql              D1: projects, deliveries, posts
-schema/entry.schema.json   the normalised changelog entry
-schema/project.schema.json the project record
-examples/entry.json        one real entry
-examples/embed-payload.json    exactly what that entry sends to Discord
-examples/release-body.md   how to write a release body
+schema/db.sql                  D1: projects, deliveries, posts
+schema/entry.schema.json       the normalised changelog entry
+schema/project.schema.json     the project record
+examples/entry.json            one real entry
+examples/release.json          the release payload that produces it
+examples/release-body.md       how to write a release body
+examples/embed-payload.json    what that entry will send to Discord (step 3)
 
-src/index.ts               STUB. Implementation lands here:
-src/index.ts               router, signature verification, health
-src/discord/verify.ts      Ed25519 check for /interactions
-src/discord/rest.ts        authenticated calls, 429/5xx retry + backoff
-src/github/verify.ts       HMAC-SHA256 check for /webhooks/github
-src/entry.ts               release payload -> entry (### section parsing)
-src/embed.ts               entry + project -> embed payload, with caps
-src/store.ts               D1 reads/writes, claim/commit for posts
-src/commands.ts            /changelog post | preview | list | link | ping-role
+src/index.ts                   router, /interactions, PING, /health
+src/discord/verify.ts          Ed25519 check for /interactions
+src/entry.ts                   release body -> entry, plus entryFromRelease()
+scripts/smoke-interactions.mjs local PING/signature proof, throwaway keypair
+test/entry.test.ts             parser acceptance tests
+
+src/embed.ts                   step 3: entry + project -> embed, with caps
+src/github/verify.ts           step 4: HMAC check for /webhooks/github
+src/store.ts                   step 4: D1 claim/commit for posts
+src/discord/rest.ts            step 4: authenticated calls, 429/5xx retry
+src/commands.ts                step 5: /changelog post | preview | list | link | ping-role
 ```
 
 ## Run it
@@ -53,12 +57,26 @@ Requires Node 22 or newer and a free Cloudflare account.
 
 ```bash
 npm install
-cp .dev.vars.example .dev.vars   # fill in nothing yet; the stub needs no secrets
-npm run typecheck
 npm run dev                      # http://127.0.0.1:8787/health
 ```
 
-First-time deploy:
+Without a `DISCORD_PUBLIC_KEY` set, `/interactions` answers 401 to everything —
+which is correct: unsigned requests are not from Discord.
+
+## Prove it works
+
+```bash
+npm test        # the parser: examples/release-body.md -> examples/entry.json, exactly
+npm run smoke   # the handshake: PING and four rejections against wrangler dev
+```
+
+`npm run smoke` generates a throwaway Ed25519 key pair, starts `wrangler dev`
+with that public key, signs its own requests and checks six outcomes: a valid
+`PING` gets `{"type": 1}`, a tampered body, a stranger's signature and missing
+headers all get 401, `GET` gets 405, and a valid command gets an ephemeral
+"not wired up yet". Nothing leaves the machine and no token is involved.
+
+## First-time deploy
 
 ```bash
 npx wrangler login
@@ -72,12 +90,14 @@ npm run deploy
 ```
 
 Then set the Interactions Endpoint URL to `https://<worker>.workers.dev/interactions`
-in the Developer Portal and confirm Discord accepts it.
+in the Developer Portal and confirm Discord accepts it. That is the step 1
+acceptance check, end to end.
 
-## Limits this skeleton already encodes
+## Limits this repo already encodes
 
 - Summary ≤ 280 chars, bullets ≤ 200 chars, ≤ 12 bullets per section, ≤ 100 char
   title — all under Discord's 4096 / 1024 / 25-field / 256 caps on purpose.
+  `test/entry.test.ts` pins the truncation behaviour.
 - One entry = one message with one embed, so the 6000-character combined cap is
   never approached and the 10-embeds-per-message limit is irrelevant.
 - `posts` has `UNIQUE (project_id, entry_key)`; `deliveries` has the GitHub

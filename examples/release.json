@@ -1,0 +1,20 @@
+{
+  "id": 214312345,
+  "tag_name": "v0.9.4",
+  "name": "New lighting pass",
+  "body": null,
+  "html_url": "https://github.com/trench9studios/signal-drift/releases/tag/v0.9.4",
+  "published_at": "2026-12-06T18:30:00Z",
+  "prerelease": false,
+  "draft": false,
+  "assets": [
+    {
+      "name": "promo-0.9.4.png",
+      "content_type": "image/png",
+      "browser_download_url": "https://github.com/trench9studios/signal-drift/releases/download/v0.9.4/promo-0.9.4.png"
+    }
+  ],
+  "repository": {
+    "full_name": "trench9studios/signal-drift"
+  }
+}
