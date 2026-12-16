@@ -17,6 +17,14 @@
  */
 import { spawn } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** Run wrangler's own entry with this node, so it works on Windows without npx.cmd. */
+const WRANGLER = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../node_modules/wrangler/bin/wrangler.js",
+);
 
 const PORT = process.env.SMOKE_PORT ?? "8799";
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -77,8 +85,8 @@ async function waitForHealth(timeoutMs = 45_000) {
 
 const keys = makeSigner();
 const dev = spawn(
-  "npx",
-  ["wrangler", "dev", "--port", PORT, "--ip", "127.0.0.1", "--var", `DISCORD_PUBLIC_KEY:${keys.publicKeyHex}`],
+  process.execPath,
+  [WRANGLER, "dev", "--port", PORT, "--ip", "127.0.0.1", "--var", `DISCORD_PUBLIC_KEY:${keys.publicKeyHex}`],
   // Detached so the whole wrangler -> workerd tree can be signalled as a group.
   { stdio: ["ignore", "pipe", "pipe"], detached: true },
 );
@@ -164,7 +172,7 @@ try {
     "x-signature-timestamp": timestamp,
   });
   check(
-    "commands answer ephemerally until step 5",
+    "a signed command gets an ephemeral answer",
     commandResult.status === 200 && commandResult.json.type === 4,
   );
 } catch (error) {
