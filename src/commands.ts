@@ -15,11 +15,11 @@
  * type 4 directly.
  */
 import { buildMessage } from "./embed.ts";
-import type { MessagePayload, Project } from "./embed.ts";
+import type { MessagePayload } from "./embed.ts";
 import { LIMITS, normalizeVersion, parseReleaseBody, truncate } from "./entry.ts";
 import type { Entry } from "./entry.ts";
 import { API_BASE, editOriginalResponse, postMessage, USER_AGENT } from "./discord/rest.ts";
-import type { DiscordFailure } from "./discord/rest.ts";
+import { degradedReasonFor, failureErrorText, logSendFailure } from "./failures.ts";
 import { logEvent } from "./log.ts";
 import {
   claimPost,
@@ -232,42 +232,6 @@ async function autocomplete(data: InteractionData | undefined, env: CommandEnv) 
   return { type: AUTOCOMPLETE_RESULT, data: { choices } };
 }
 
-function logFailure(
-  project: Project,
-  entryKey: string,
-  sent: DiscordFailure,
-  error: string,
-  degradedReason: string | null,
-): void {
-  if (sent.kind === "invalid") {
-    logEvent("error", "embed.invalid", {
-      project: project.id,
-      entry_key: entryKey,
-      field: sent.field ?? null,
-      error,
-    });
-  }
-  if (degradedReason) {
-    logEvent("error", "project.degraded", {
-      project: project.id,
-      channel_id: project.channelId,
-      reason: degradedReason,
-    });
-  }
-  logEvent("error", "post.failed", {
-    project: project.id,
-    entry_key: entryKey,
-    channel_id: project.channelId,
-    error,
-  });
-}
-
-function degradedFor(sent: DiscordFailure): string | null {
-  if (sent.kind === "not_found") return "404 unknown channel";
-  if (sent.kind === "forbidden") return "403 missing access";
-  return null;
-}
-
 async function handlePost(
   interaction: Interaction,
   options: InteractionOption[],
@@ -409,10 +373,10 @@ async function runPost(
       return;
     }
 
-    const error = sent.status === null ? sent.message : `${sent.status} ${sent.message}`;
-    const degradedReason = degradedFor(sent);
+    const error = failureErrorText(sent);
+    const degradedReason = degradedReasonFor(sent);
     await markFailed(env.DB, { projectId: project.id, entryKey, error, degradedReason });
-    logFailure(project, entryKey, sent, error, degradedReason);
+    logSendFailure({ projectId: project.id, channelId: project.channelId, entryKey }, sent);
     await reply(
       `Could not post v${entry.version}: ${error}.${degradedReason ? ` ${project.displayName} is marked degraded; fix it with /changelog link.` : ""}`,
     );
@@ -604,16 +568,12 @@ async function runLink(
       return;
     }
 
-    const error = sent.status === null ? sent.message : `${sent.status} ${sent.message}`;
-    const degradedReason = degradedFor(sent);
+    const error = failureErrorText(sent);
+    const degradedReason = degradedReasonFor(sent);
     if (degradedReason) {
       await setDegradedReason(env.DB, input.id, degradedReason);
-      logEvent("error", "project.degraded", {
-        project: input.id,
-        channel_id: input.channelId,
-        reason: degradedReason,
-      });
     }
+    logSendFailure({ projectId: input.id, channelId: input.channelId, entryKey: null }, sent);
     await reply(
       `Saved the mapping, but the sample post failed: ${error}.${degradedReason ? ` ${input.displayName} is marked degraded.` : ""}`,
     );

@@ -108,14 +108,21 @@ const realFetch = globalThis.fetch;
 const realLog = console.log;
 const realError = console.error;
 
-/** Swaps global fetch and silences the JSON event log while `work` runs. */
+/** Swaps global fetch and captures the JSON event log while `work` runs. */
 async function withFetch<T>(
   respond: (call: RestCall) => Response,
   work: () => Promise<T>,
-): Promise<{ result: T; calls: RestCall[] }> {
+): Promise<{ result: T; calls: RestCall[]; events: string[] }> {
   const calls: RestCall[] = [];
-  console.log = () => {};
-  console.error = () => {};
+  const events: string[] = [];
+  console.log = (line: unknown) => {
+    try {
+      events.push(String((JSON.parse(String(line)) as { event?: unknown }).event));
+    } catch {
+      // ignore non-JSON lines
+    }
+  };
+  console.error = console.log;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url =
       typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -129,7 +136,7 @@ async function withFetch<T>(
     return respond(call);
   }) as typeof fetch;
   try {
-    return { result: await work(), calls };
+    return { result: await work(), calls, events };
   } finally {
     globalThis.fetch = realFetch;
     console.log = realLog;
@@ -374,7 +381,7 @@ test("post failures edit the original response and mark the project degraded", a
     { name: "summary", type: 3, value: "A manual post." },
   ];
 
-  const { calls } = await withFetch(
+  const { calls, events } = await withFetch(
     (call) =>
       call.method === "POST"
         ? Response.json({ code: 10003, message: "Unknown Channel" }, { status: 404 })
@@ -386,6 +393,7 @@ test("post failures edit the original response and mark the project degraded", a
   );
 
   assert.equal(calls.length, 2); // no retry loop on 404
+  assert.deepEqual(events, ["project.degraded"]); // one log line
   assert.match(String(calls[1].body!.content), /Could not post v0\.9\.5: 404 Unknown Channel/);
 
   const post = raw
@@ -397,6 +405,95 @@ test("post failures edit the original response and mark the project degraded", a
     .prepare("SELECT degraded_reason FROM projects WHERE id = 'signal-drift'")
     .get() as { degraded_reason: string };
   assert.equal(project.degraded_reason, "404 unknown channel");
+});
+
+test("post failure paths log one line each and never retry", async () => {
+  const scenarios = [
+    {
+      status: 401,
+      body: { code: 0, message: "401: Unauthorized" },
+      event: "discord.unauthorized",
+      degraded: null,
+    },
+    {
+      status: 403,
+      body: { code: 50001, message: "Missing Access" },
+      event: "project.degraded",
+      degraded: "403 missing access",
+    },
+    {
+      status: 400,
+      body: {
+        code: 50035,
+        message: "Invalid Form Body",
+        errors: { embeds: { "0": { title: { _errors: [{ message: "too long" }] } } } },
+      },
+      event: "embed.invalid",
+      degraded: null,
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    const { db, raw } = seededDb();
+    const { ctx, settle } = fakeContext();
+    const failed = await withFetch(
+      (call) =>
+        call.method === "POST"
+          ? Response.json(scenario.body, { status: scenario.status })
+          : Response.json({ id: "orig" }),
+      async () => {
+        await handleCommandInteraction(
+          command("post", [
+            { name: "project", type: 3, value: "signal-drift" },
+            { name: "version", type: 3, value: "0.9.5" },
+            { name: "summary", type: 3, value: "A manual post." },
+          ]),
+          envFor(db),
+          ctx,
+        );
+        await settle();
+      },
+    );
+
+    assert.equal(failed.calls.length, 2, `status ${scenario.status}: one POST, one PATCH`);
+    assert.deepEqual(failed.events, [scenario.event]);
+    assert.match(String(failed.calls[1].body!.content), /Could not post v0\.9\.5/);
+
+    const post = raw
+      .prepare("SELECT state FROM posts WHERE entry_key = 'manual:0.9.5'")
+      .get() as { state: string };
+    assert.equal(post.state, "failed");
+    const project = raw
+      .prepare("SELECT degraded_reason FROM projects WHERE id = 'signal-drift'")
+      .get() as { degraded_reason: string | null };
+    assert.equal(project.degraded_reason, scenario.degraded);
+  }
+});
+
+test("link clears a degraded reason when the sample post works", async () => {
+  const { db, raw } = seededDb();
+  const { ctx, settle } = fakeContext();
+  raw
+    .prepare("UPDATE projects SET degraded_reason = '404 unknown channel' WHERE id = 'signal-drift'")
+    .run();
+
+  const { calls } = await withFetch(okResponse, async () => {
+    await handleCommandInteraction(
+      command("link", [
+        { name: "project", type: 3, value: "signal-drift" },
+        { name: "channel", type: 7, value: CHANNEL_ID },
+      ]),
+      envFor(db),
+      ctx,
+    );
+    await settle();
+  });
+
+  assert.equal(calls.length, 2);
+  const row = raw
+    .prepare("SELECT degraded_reason FROM projects WHERE id = 'signal-drift'")
+    .get() as { degraded_reason: string | null };
+  assert.equal(row.degraded_reason, null);
 });
 
 test("post and preview reject bad options with an ephemeral error", async () => {

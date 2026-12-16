@@ -81,22 +81,43 @@ interface SentCall {
   body: unknown;
 }
 
+/** Log events that are not the normal request flow: what is left is the failure line(s). */
+function failureEvents(events: string[]): string[] {
+  const flow = new Set([
+    "webhook.received",
+    "webhook.unmapped",
+    "post.deduped",
+    "post.sent",
+    "embed.trimmed",
+  ]);
+  return events.filter((event) => !flow.has(event));
+}
+
 const realFetch = globalThis.fetch;
 const realLog = console.log;
 const realError = console.error;
 
-/** Swaps global fetch for a recorder; returns the calls and the captured log events. */
+/** Swaps global fetch for a recorder; returns the calls and the captured log lines. */
 async function run(
   request: Request,
   env: Env,
   respond: (call: SentCall) => Response,
-): Promise<{ status: number; body: Record<string, unknown>; calls: SentCall[]; events: string[] }> {
+): Promise<{
+  status: number;
+  body: Record<string, unknown>;
+  calls: SentCall[];
+  events: string[];
+  logs: Array<Record<string, unknown>>;
+}> {
   const calls: SentCall[] = [];
   const events: string[] = [];
+  const logs: Array<Record<string, unknown>> = [];
   console.log = (...args: unknown[]) => {
     for (const arg of args) {
       try {
-        events.push(String((JSON.parse(String(arg)) as { event?: unknown }).event));
+        const parsed = JSON.parse(String(arg)) as Record<string, unknown>;
+        logs.push(parsed);
+        events.push(String(parsed.event));
       } catch {
         // ignore non-JSON lines
       }
@@ -122,7 +143,7 @@ async function run(
     } catch {
       // plain-text answers (401 and friends) keep an empty body
     }
-    return { status: response.status, body, calls, events };
+    return { status: response.status, body, calls, events, logs };
   } finally {
     globalThis.fetch = realFetch;
     console.log = realLog;
@@ -275,8 +296,12 @@ test("a 404 from Discord marks the project degraded, and a retry can still post"
   );
   assert.equal(failed.status, 500);
   assert.equal(failed.calls.length, 1); // no retry loop on 404
-  assert.ok(failed.events.includes("project.degraded"));
-  assert.ok(failed.events.includes("post.failed"));
+  // One log line for a degraded channel.
+  assert.deepEqual(failureEvents(failed.events), ["project.degraded"]);
+  assert.equal(
+    failed.logs.find((log) => log.event === "project.degraded")?.reason,
+    "404 unknown channel",
+  );
 
   const failedRow = raw
     .prepare("SELECT state, error FROM posts WHERE entry_key = ?")
@@ -306,6 +331,119 @@ test("a 404 from Discord marks the project degraded, and a retry can still post"
     .prepare("SELECT degraded_reason FROM projects WHERE id = ?")
     .get("signal-drift") as { degraded_reason: string | null };
   assert.equal(cleared.degraded_reason, null);
+});
+
+test("a 403 from Discord marks the project degraded with one log line and no retry", async () => {
+  const { db, raw } = seededDb();
+  const failed = await run(signedRequest("release", releasePayload()), envFor(db), () =>
+    Response.json({ code: 50001, message: "Missing Access" }, { status: 403 }),
+  );
+
+  assert.equal(failed.status, 500);
+  assert.equal(failed.calls.length, 1);
+  assert.deepEqual(failureEvents(failed.events), ["project.degraded"]);
+  assert.equal(
+    failed.logs.find((log) => log.event === "project.degraded")?.reason,
+    "403 missing access",
+  );
+
+  const degraded = raw
+    .prepare("SELECT degraded_reason FROM projects WHERE id = 'signal-drift'")
+    .get() as { degraded_reason: string | null };
+  assert.equal(degraded.degraded_reason, "403 missing access");
+  const post = raw
+    .prepare("SELECT state, error FROM posts WHERE entry_key = 'release:214312345'")
+    .get() as { state: string; error: string };
+  assert.equal(post.state, "failed");
+  assert.match(post.error, /403/);
+});
+
+test("a 400 logs embed.invalid with the violating field and does not retry", async () => {
+  const { db, raw } = seededDb();
+  const failed = await run(signedRequest("release", releasePayload()), envFor(db), () =>
+    Response.json(
+      {
+        code: 50035,
+        message: "Invalid Form Body",
+        errors: {
+          embeds: { "0": { title: { _errors: [{ message: "Must be 256 or fewer" }] } } },
+        },
+      },
+      { status: 400 },
+    ),
+  );
+
+  assert.equal(failed.status, 500);
+  assert.equal(failed.calls.length, 1);
+  assert.deepEqual(failureEvents(failed.events), ["embed.invalid"]);
+  const log = failed.logs.find((entry) => entry.event === "embed.invalid")!;
+  assert.equal(log.field, "embeds.0.title");
+  assert.equal(log.status, 400);
+
+  const post = raw
+    .prepare("SELECT state FROM posts WHERE entry_key = 'release:214312345'")
+    .get() as { state: string };
+  assert.equal(post.state, "failed");
+});
+
+test("a 401 logs discord.unauthorized once and stops", async () => {
+  const { db, raw } = seededDb();
+  const failed = await run(signedRequest("release", releasePayload()), envFor(db), () =>
+    Response.json({ code: 0, message: "401: Unauthorized" }, { status: 401 }),
+  );
+
+  assert.equal(failed.status, 500);
+  assert.equal(failed.calls.length, 1);
+  assert.deepEqual(failureEvents(failed.events), ["discord.unauthorized"]);
+
+  const post = raw
+    .prepare("SELECT state, error FROM posts WHERE entry_key = 'release:214312345'")
+    .get() as { state: string; error: string };
+  assert.equal(post.state, "failed");
+  assert.match(post.error, /401/);
+});
+
+test("a 429 is retried once and then posts", async () => {
+  const { db, raw } = seededDb();
+  let count = 0;
+  const result = await run(signedRequest("release", releasePayload()), envFor(db), () => {
+    count += 1;
+    return count === 1
+      ? Response.json({ message: "You are being rate limited.", retry_after: 0 }, { status: 429 })
+      : Response.json({ id: "m-after-429" });
+  });
+
+  assert.equal(result.status, 200);
+  assert.equal(result.body.status, "sent");
+  assert.equal(result.calls.length, 2);
+  assert.ok(result.events.includes("discord.rate_limited"));
+  assert.ok(result.events.includes("post.sent"));
+
+  const post = raw
+    .prepare("SELECT state, message_id FROM posts WHERE entry_key = 'release:214312345'")
+    .get() as { state: string; message_id: string };
+  assert.deepEqual({ ...post }, { state: "posted", message_id: "m-after-429" });
+});
+
+test("a second 429 fails after one retry, with no retry loop", async () => {
+  const { db, raw } = seededDb();
+  const failed = await run(signedRequest("release", releasePayload()), envFor(db), () =>
+    Response.json({ message: "You are being rate limited.", retry_after: 0 }, { status: 429 }),
+  );
+
+  assert.equal(failed.status, 500);
+  assert.equal(failed.calls.length, 2);
+  assert.deepEqual(failureEvents(failed.events), [
+    "discord.rate_limited",
+    "discord.rate_limited",
+    "post.failed",
+  ]);
+
+  const post = raw
+    .prepare("SELECT state, error FROM posts WHERE entry_key = 'release:214312345'")
+    .get() as { state: string; error: string };
+  assert.equal(post.state, "failed");
+  assert.match(post.error, /429/);
 });
 
 test("GET on the webhook route is 405", async () => {

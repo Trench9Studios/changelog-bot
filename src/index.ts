@@ -20,6 +20,7 @@ import {
 import { entryFromRelease } from "./entry.ts";
 import type { ReleasePayload } from "./entry.ts";
 import { buildMessage } from "./embed.ts";
+import { degradedReasonFor, failureErrorText, logSendFailure } from "./failures.ts";
 import { logEvent } from "./log.ts";
 
 /** Discord interaction and response types used so far. */
@@ -177,13 +178,8 @@ async function handleGitHubWebhook(request: Request, env: Env): Promise<Response
     return json({ ok: true, status: "sent", message_id: sent.messageId });
   }
 
-  const error = sent.status === null ? sent.message : `${sent.status} ${sent.message}`;
-  const degradedReason =
-    sent.kind === "not_found"
-      ? "404 unknown channel"
-      : sent.kind === "forbidden"
-        ? "403 missing access"
-        : null;
+  const error = failureErrorText(sent);
+  const degradedReason = degradedReasonFor(sent);
 
   await markFailed(env.DB, {
     projectId: project.id,
@@ -191,28 +187,8 @@ async function handleGitHubWebhook(request: Request, env: Env): Promise<Response
     error,
     degradedReason,
   });
+  logSendFailure({ projectId: project.id, channelId: project.channelId, entryKey }, sent);
 
-  if (sent.kind === "invalid") {
-    logEvent("error", "embed.invalid", {
-      project: project.id,
-      entry_key: entryKey,
-      field: sent.field ?? null,
-      error,
-    });
-  }
-  if (degradedReason) {
-    logEvent("error", "project.degraded", {
-      project: project.id,
-      channel_id: project.channelId,
-      reason: degradedReason,
-    });
-  }
-  logEvent("error", "post.failed", {
-    project: project.id,
-    entry_key: entryKey,
-    channel_id: project.channelId,
-    error,
-  });
   // 500 so GitHub keeps the delivery and Devin can redeliver it.
   return json({ ok: false, error }, 500);
 }

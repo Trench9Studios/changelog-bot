@@ -3,7 +3,7 @@
 A Discord bot that posts changelogs for Trench 9 Studios projects as one rich
 embed per release, routed to that project's own channel.
 
-**Status: steps 1–5 of six** (build order in the "Changelog Bot — Plan" artifact).
+**Status: steps 1–6 of six** (build order in the "Changelog Bot — Plan" artifact).
 `/interactions` verifies Discord's Ed25519 signature, answers the `PING`
 handshake and runs the five `/changelog` commands (`post`, `preview`, `list`,
 `link`, `ping-role`), all requiring Manage Server. `src/entry.ts` turns a
@@ -11,7 +11,11 @@ GitHub release body into a schema-valid entry; `src/embed.ts` renders an entry
 plus its project into the exact Discord message payload, with the §3 caps and
 truncation ladder; `POST /webhooks/github` verifies GitHub's HMAC, claims the
 entry in D1 and posts it through the Discord REST API with 429/5xx retry rules.
-Not built yet: the remaining failure paths (6).
+Failure paths are finished too: a degraded channel (404/403) sets
+`degraded_reason` and logs one line with no retry loop; a 400 logs
+`embed.invalid` with the violating field; a 401 logs `discord.unauthorized` and
+stops; a 429 waits and retries once; 5xx and network errors get three attempts
+with 250 ms then 1 s backoff.
 
 ## Shape of the thing
 
@@ -53,6 +57,7 @@ test/discord-rest.test.ts      REST retry and no-retry tests
 test/store.test.ts             claim/commit tests against real SQLite
 test/webhook.test.ts           /webhooks/github flow: post once, dedupe, failures
 test/commands.test.ts          the five /changelog commands and registration
+test/failures.test.ts          failure-to-log and degraded-reason mapping
 test/d1-helper.ts              in-memory SQLite behind a D1-shaped wrapper (tests only)
 
 src/embed.ts                   entry + project -> message payload, with caps
@@ -60,6 +65,7 @@ src/github/verify.ts           HMAC check for /webhooks/github
 src/store.ts                   D1 project lookup, deliveries, claim/commit for posts
 src/discord/rest.ts            authenticated calls, 429/5xx retry
 src/log.ts                     one-line JSON event log
+src/failures.ts                failed send -> degraded reason and one log line
 src/commands.ts                /changelog post | preview | list | link | ping-role + registration
 ```
 
