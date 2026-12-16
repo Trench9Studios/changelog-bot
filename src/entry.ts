@@ -28,6 +28,8 @@ export interface Entry {
   url?: string;
   thumbnail?: string;
   major: boolean;
+  /** true adds " · pre-release" to the embed footer. Omitted when false. */
+  prerelease?: boolean;
   sections: Partial<Record<SectionName, string[]>>;
 }
 
@@ -67,7 +69,7 @@ function collapse(text: string): string {
 }
 
 /** Cut at a word boundary and mark the cut, so nothing is silently mangled. */
-function truncate(text: string, max: number): string {
+export function truncate(text: string, max: number): string {
   if (text.length <= max) return text;
   const cut = text.slice(0, max - 1);
   const space = cut.lastIndexOf(" ");
@@ -172,6 +174,7 @@ export function entryFromRelease(release: ReleasePayload, projectId: string): En
 
   const thumbnail = thumbnailFromAssets(release.assets);
   if (thumbnail) entry.thumbnail = thumbnail;
+  if (release.prerelease === true) entry.prerelease = true;
 
   return entry;
 }

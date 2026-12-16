@@ -58,6 +58,11 @@
       "default": false,
       "description": "true pings the project's pingRoleId, once, in the same message."
     },
+    "prerelease": {
+      "type": "boolean",
+      "default": false,
+      "description": "true adds \" · pre-release\" to the embed footer."
+    },
     "sections": {
       "type": "object",
       "additionalProperties": false,

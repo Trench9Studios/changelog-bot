@@ -3,12 +3,13 @@
 A Discord bot that posts changelogs for Trench 9 Studios projects as one rich
 embed per release, routed to that project's own channel.
 
-**Status: steps 1–2 of six** (build order in the "Changelog Bot — Plan" artifact).
+**Status: steps 1–3 of six** (build order in the "Changelog Bot — Plan" artifact).
 `/interactions` verifies Discord's Ed25519 signature and answers the `PING`
-handshake; `src/entry.ts` turns a GitHub release body into a schema-valid entry.
-Not built yet: the embed renderer (3), storage and posting (4), the slash
-commands (5) and the failure paths (6). A signed command gets an ephemeral
-"not wired up yet" instead of hanging.
+handshake; `src/entry.ts` turns a GitHub release body into a schema-valid entry;
+`src/embed.ts` renders an entry plus its project into the exact Discord message
+payload, with the §3 caps and truncation ladder. Not built yet: storage and
+posting (4), the slash commands (5) and the failure paths (6). A signed command
+gets an ephemeral "not wired up yet" instead of hanging.
 
 ## Shape of the thing
 
@@ -36,15 +37,16 @@ schema/project.schema.json     the project record
 examples/entry.json            one real entry
 examples/release.json          the release payload that produces it
 examples/release-body.md       how to write a release body
-examples/embed-payload.json    what that entry will send to Discord (step 3)
+examples/embed-payload.json    what that entry sends to Discord, byte for byte
 
 src/index.ts                   router, /interactions, PING, /health
 src/discord/verify.ts          Ed25519 check for /interactions
 src/entry.ts                   release body -> entry, plus entryFromRelease()
 scripts/smoke-interactions.mjs local PING/signature proof, throwaway keypair
 test/entry.test.ts             parser acceptance tests
+test/embed.test.ts             renderer acceptance tests (caps, ladder, exact payload)
 
-src/embed.ts                   step 3: entry + project -> embed, with caps
+src/embed.ts                   entry + project -> message payload, with caps
 src/github/verify.ts           step 4: HMAC check for /webhooks/github
 src/store.ts                   step 4: D1 claim/commit for posts
 src/discord/rest.ts            step 4: authenticated calls, 429/5xx retry
@@ -66,7 +68,7 @@ which is correct: unsigned requests are not from Discord.
 ## Prove it works
 
 ```bash
-npm test        # the parser: examples/release-body.md -> examples/entry.json, exactly
+npm test        # parser and renderer: release-body.md -> entry.json, entry.json -> embed-payload.json
 npm run smoke   # the handshake: PING and four rejections against wrangler dev
 ```
 

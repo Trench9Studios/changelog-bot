@@ -1,5 +1,7 @@
 {
-  "allowed_mentions": { "parse": [] },
+  "allowed_mentions": {
+    "parse": []
+  },
   "embeds": [
     {
       "author": {
