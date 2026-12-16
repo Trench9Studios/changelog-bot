@@ -239,7 +239,8 @@ function renderSection(name: SectionName, bullets: readonly string[]): RenderedS
 export function buildMessage(entry: Entry, project: Project): RenderedMessage {
   const color = colorValue(project.color);
 
-  const authorName = truncate(project.displayName.trim(), EMBED_LIMITS.authorName);
+  const authorSource = project.displayName.trim();
+  const authorName = truncate(authorSource, EMBED_LIMITS.authorName);
   const iconUrl = urlWithinCap(project.iconUrl);
   const author: Embed["author"] = {
     name: authorName,
@@ -248,21 +249,25 @@ export function buildMessage(entry: Entry, project: Project): RenderedMessage {
 
   // Title is `{entry.title} · v{entry.version}`; keep the version suffix when cutting.
   const suffix = ` · v${entry.version}`;
+  const titleFull = `${entry.title.trim()}${suffix}`;
   const title =
     suffix.length >= EMBED_LIMITS.title
-      ? truncate(`${entry.title}${suffix}`.trim(), EMBED_LIMITS.title)
+      ? truncate(titleFull, EMBED_LIMITS.title)
       : `${truncate(entry.title.trim(), EMBED_LIMITS.title - suffix.length)}${suffix}`;
 
-  const description = truncate(entry.summary.trim(), EMBED_LIMITS.description);
+  const descriptionSource = entry.summary.trim();
+  const description = truncate(descriptionSource, EMBED_LIMITS.description);
   const url = urlWithinCap(entry.url);
   const thumbnailUrl = urlWithinCap(entry.thumbnail);
 
-  const footerText = truncate(
-    entry.prerelease ? `${FOOTER_BASE} · pre-release` : FOOTER_BASE,
-    EMBED_LIMITS.footer,
-  );
+  const footerSource = entry.prerelease ? `${FOOTER_BASE} · pre-release` : FOOTER_BASE;
+  const footerText = truncate(footerSource, EMBED_LIMITS.footer);
 
-  let trimmed = false;
+  let trimmed =
+    authorName !== authorSource ||
+    title !== titleFull ||
+    description !== descriptionSource ||
+    footerText !== footerSource;
 
   // Sections in render order, each already through steps 1–3.
   let sections: RenderedSection[] = [];

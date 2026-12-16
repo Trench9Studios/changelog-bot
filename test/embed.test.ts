@@ -71,6 +71,23 @@ test("caps: long author, title, description and bullet are cut at word boundarie
   assert.ok(value.endsWith("…"));
 });
 
+test("trimmed is true when the author name, title or description is cut", () => {
+  const words = (word: string) => Array.from({ length: 120 }, () => word).join(" ");
+
+  const author = buildMessage(entry, { ...project, displayName: words("studio") });
+  assert.equal(author.trimmed, true);
+  assert.ok(author.payload.embeds[0].author.name.endsWith("…"));
+
+  const title = buildMessage({ ...entry, title: words("headline") }, project);
+  assert.equal(title.trimmed, true);
+  assert.ok(title.payload.embeds[0].title.endsWith(" · v0.9.4"));
+  assert.ok(title.payload.embeds[0].title.length <= EMBED_LIMITS.title);
+
+  const description = buildMessage({ ...entry, summary: words("summary") }, project);
+  assert.equal(description.trimmed, true);
+  assert.ok(description.payload.embeds[0].description.endsWith("…"));
+});
+
 test("a section over 1000 characters splits into Added (1/2) and Added (2/2)", () => {
   const bullets = Array.from({ length: 8 }, (_, i) => longBullet(i));
   const { payload, trimmed } = buildMessage(
