@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { postMessage, RETRY_DELAYS_MS } from "../src/discord/rest.ts";
+import { editOriginalResponse, MAX_ATTEMPTS, postMessage, RETRY_DELAYS_MS } from "../src/discord/rest.ts";
 
 interface Call {
   url: string;
@@ -92,7 +92,7 @@ test("a second 429 fails without another retry", async () => {
   assert.equal(calls.length, 2);
 });
 
-test("5xx retries with 250 ms / 1 s / 3 s backoff and can recover", async () => {
+test("5xx retries with 250 ms then 1 s backoff and can recover within three attempts", async () => {
   const { options, calls, sleeps } = setup([
     jsonResponse(503, { message: "unavailable" }),
     jsonResponse(502, { message: "bad gateway" }),
@@ -101,18 +101,19 @@ test("5xx retries with 250 ms / 1 s / 3 s backoff and can recover", async () => 
 
   const result = await postMessage("123", { embeds: [] }, options);
   assert.deepEqual(result, { ok: true, messageId: "m2" });
+  assert.equal(MAX_ATTEMPTS, 3);
   assert.deepEqual(sleeps, [RETRY_DELAYS_MS[0], RETRY_DELAYS_MS[1]]);
   assert.equal(calls.length, 3);
 });
 
-test("5xx gives up after three retries", async () => {
+test("5xx gives up after three attempts in total", async () => {
   const { options, calls, sleeps } = setup([jsonResponse(500, { message: "server error" })]);
 
   const result = await postMessage("123", { embeds: [] }, options);
   assert.equal(result.ok, false);
   if (!result.ok) assert.equal(result.kind, "server");
-  assert.deepEqual(sleeps, [250, 1000, 3000]);
-  assert.equal(calls.length, 4); // first try + three retries
+  assert.deepEqual(sleeps, [250, 1000]);
+  assert.equal(calls.length, 3); // first try + two retries
 });
 
 test("a network error follows the same backoff and ends as network", async () => {
@@ -125,8 +126,8 @@ test("a network error follows the same backoff and ends as network", async () =>
     assert.equal(result.status, null);
     assert.match(result.message, /network down/);
   }
-  assert.deepEqual(sleeps, [250, 1000, 3000]);
-  assert.equal(calls.length, 4);
+  assert.deepEqual(sleeps, [250, 1000]);
+  assert.equal(calls.length, 3);
 });
 
 test("a 400 names the invalid field and is not retried", async () => {
@@ -156,6 +157,19 @@ test("a 400 names the invalid field and is not retried", async () => {
   }
   assert.equal(calls.length, 1);
   assert.deepEqual(sleeps, []);
+});
+
+test("editOriginalResponse PATCHes the interaction webhook without a bot token", async () => {
+  const { impl, calls } = fakeFetch([jsonResponse(200, { id: "orig-1" })]);
+  const result = await editOriginalResponse("app-1", "interaction-token", { content: "Done." }, { fetch: impl });
+
+  assert.deepEqual(result, { ok: true });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://discord.com/api/v10/webhooks/app-1/interaction-token/messages/@original");
+  assert.equal(calls[0].init.method, "PATCH");
+  const headers = calls[0].init.headers as Record<string, string>;
+  assert.equal("authorization" in headers, false);
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { content: "Done." });
 });
 
 test("401, 403 and 404 are never retried", async () => {

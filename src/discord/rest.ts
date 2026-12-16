@@ -1,12 +1,14 @@
 /**
  * Discord REST calls with the bot token.
  *
- * Only what the bot needs: post one message to one channel. The retry rules
- * come from plan section 6 ("Rate limits, honestly"):
+ * Only what the bot needs: post one message to one channel, and edit the
+ * original ephemeral response of an interaction. The retry rules come from
+ * plan section 6 ("Rate limits, honestly"):
  *
  *   - 429: wait `retry_after` (fractional seconds) and retry once.
- *   - 5xx or network error: up to three retries, 250 ms -> 1 s -> 3 s with
- *     jitter.
+ *   - 5xx or network error: 3 attempts in total, with 250 ms then 1 s backoff
+ *     (+jitter) between them. (The plan's ladder tops out at 3 s; a third
+ *     attempt never waits that long.)
  *   - 400, 401, 403, 404: never retried. A retry loop on a broken channel or a
  *     bad token only burns Discord's invalid-request budget.
  *
@@ -15,8 +17,11 @@
 import { logEvent } from "../log.ts";
 
 export const API_BASE = "https://discord.com/api/v10";
+export const USER_AGENT = "DiscordBot (https://trench9.studio, 1.0)";
 /** Delays before retry 1, 2 and 3 after a 5xx or network error. */
 export const RETRY_DELAYS_MS = [250, 1000, 3000] as const;
+/** Total tries for a 5xx or network error: first try + 2 retries. */
+export const MAX_ATTEMPTS = 3;
 
 export type SendFailureKind =
   | "unauthorized"
@@ -27,18 +32,18 @@ export type SendFailureKind =
   | "server"
   | "network";
 
-export type SendResult =
-  | { ok: true; messageId: string }
-  | {
-      ok: false;
-      kind: SendFailureKind;
-      status: number | null;
-      code?: number;
-      message: string;
-      /** Dotted path of the first invalid field on a 400, e.g. `embeds.0.title`. */
-      field?: string;
-      retryAfterMs?: number;
-    };
+export interface DiscordFailure {
+  ok: false;
+  kind: SendFailureKind;
+  status: number | null;
+  code?: number;
+  message: string;
+  /** Dotted path of the first invalid field on a 400, e.g. `embeds.0.title`. */
+  field?: string;
+  retryAfterMs?: number;
+}
+
+export type SendResult = { ok: true; messageId: string } | DiscordFailure;
 
 export interface SendOptions {
   token: string;
@@ -57,6 +62,8 @@ interface ErrorBody {
   retry_after?: number;
   errors?: unknown;
 }
+
+type RawResult = { ok: true; status: number; body: ErrorBody } | DiscordFailure;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -89,23 +96,18 @@ function retryAfterMs(response: Response, body: ErrorBody): number {
   return Math.ceil(seconds * 1000);
 }
 
-/** Posts one message payload to one channel. */
-export async function postMessage(
-  channelId: string,
-  payload: unknown,
-  options: SendOptions,
-): Promise<SendResult> {
+/** One request with the plan's retry rules. Never logs headers or tokens. */
+async function requestDiscord(
+  url: string,
+  method: string,
+  headers: Record<string, string>,
+  bodyText: string,
+  options: Pick<SendOptions, "fetch" | "sleep" | "random">,
+): Promise<RawResult> {
   const doFetch = options.fetch ?? fetch;
   const sleep =
     options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const random = options.random ?? Math.random;
-  const url = `${options.apiBase ?? API_BASE}/channels/${channelId}/messages`;
-  const headers = {
-    authorization: `Bot ${options.token}`,
-    "content-type": "application/json",
-    "user-agent": options.userAgent ?? "DiscordBot (https://trench9.studio, 1.0)",
-  };
-  const bodyText = JSON.stringify(payload);
 
   let attempt = 0;
   let rateLimitRetried = false;
@@ -115,9 +117,9 @@ export async function postMessage(
     attempt += 1;
     let response: Response;
     try {
-      response = await doFetch(url, { method: "POST", headers, body: bodyText });
+      response = await doFetch(url, { method, headers, body: bodyText });
     } catch (error) {
-      if (serverFailures < RETRY_DELAYS_MS.length) {
+      if (attempt < MAX_ATTEMPTS) {
         const delay = jittered(RETRY_DELAYS_MS[serverFailures], random);
         serverFailures += 1;
         await sleep(delay);
@@ -131,17 +133,9 @@ export async function postMessage(
       try {
         body = (await response.json()) as ErrorBody;
       } catch {
-        // handled below
+        // a 2xx with no JSON body is answered below
       }
-      if (typeof body.id === "string" && body.id.length > 0) {
-        return { ok: true, messageId: body.id };
-      }
-      return {
-        ok: false,
-        kind: "server",
-        status: response.status,
-        message: "Discord response had no message id",
-      };
+      return { ok: true, status: response.status, body };
     }
 
     const status = response.status;
@@ -190,7 +184,7 @@ export async function postMessage(
     if (status === 404) return { ok: false, kind: "not_found", status, code, message };
 
     if (status >= 500) {
-      if (serverFailures < RETRY_DELAYS_MS.length) {
+      if (attempt < MAX_ATTEMPTS) {
         const delay = jittered(RETRY_DELAYS_MS[serverFailures], random);
         serverFailures += 1;
         await sleep(delay);
@@ -202,4 +196,52 @@ export async function postMessage(
     // Any other 4xx: a bug or a bad request, never retried.
     return { ok: false, kind: "invalid", status, code, message };
   }
+}
+
+/** Posts one message payload to one channel. */
+export async function postMessage(
+  channelId: string,
+  payload: unknown,
+  options: SendOptions,
+): Promise<SendResult> {
+  const url = `${options.apiBase ?? API_BASE}/channels/${channelId}/messages`;
+  const headers = {
+    authorization: `Bot ${options.token}`,
+    "content-type": "application/json",
+    "user-agent": options.userAgent ?? USER_AGENT,
+  };
+
+  const result = await requestDiscord(url, "POST", headers, JSON.stringify(payload), options);
+  if (!result.ok) return result;
+
+  if (typeof result.body.id === "string" && result.body.id.length > 0) {
+    return { ok: true, messageId: result.body.id };
+  }
+  return {
+    ok: false,
+    kind: "server",
+    status: result.status,
+    message: "Discord response had no message id",
+  };
+}
+
+/**
+ * Edits the original ephemeral response of an interaction
+ * (`PATCH /webhooks/{application_id}/{interaction_token}/messages/@original`).
+ * No bot token here: the interaction token is the credential, and it is never
+ * logged.
+ */
+export async function editOriginalResponse(
+  applicationId: string,
+  interactionToken: string,
+  payload: unknown,
+  options: Pick<SendOptions, "fetch" | "sleep" | "random" | "apiBase" | "userAgent"> = {},
+): Promise<{ ok: true } | DiscordFailure> {
+  const url = `${options.apiBase ?? API_BASE}/webhooks/${applicationId}/${interactionToken}/messages/@original`;
+  const headers = {
+    "content-type": "application/json",
+    "user-agent": options.userAgent ?? USER_AGENT,
+  };
+  const result = await requestDiscord(url, "PATCH", headers, JSON.stringify(payload), options);
+  return result.ok ? { ok: true } : result;
 }
