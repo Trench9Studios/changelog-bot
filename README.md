@@ -3,15 +3,15 @@
 A Discord bot that posts changelogs for Trench 9 Studios projects as one rich
 embed per release, routed to that project's own channel.
 
-**Status: steps 1–4 of six** (build order in the "Changelog Bot — Plan" artifact).
-`/interactions` verifies Discord's Ed25519 signature and answers the `PING`
-handshake; `src/entry.ts` turns a GitHub release body into a schema-valid entry;
-`src/embed.ts` renders an entry plus its project into the exact Discord message
-payload, with the §3 caps and truncation ladder; `POST /webhooks/github`
-verifies GitHub's HMAC, claims the entry in D1 and posts it through the Discord
-REST API with 429/5xx retry rules. Not built yet: the slash commands (5) and
-the remaining failure paths (6). A signed command gets an ephemeral "not wired
-up yet" instead of hanging.
+**Status: steps 1–5 of six** (build order in the "Changelog Bot — Plan" artifact).
+`/interactions` verifies Discord's Ed25519 signature, answers the `PING`
+handshake and runs the five `/changelog` commands (`post`, `preview`, `list`,
+`link`, `ping-role`), all requiring Manage Server. `src/entry.ts` turns a
+GitHub release body into a schema-valid entry; `src/embed.ts` renders an entry
+plus its project into the exact Discord message payload, with the §3 caps and
+truncation ladder; `POST /webhooks/github` verifies GitHub's HMAC, claims the
+entry in D1 and posts it through the Discord REST API with 429/5xx retry rules.
+Not built yet: the remaining failure paths (6).
 
 ## Shape of the thing
 
@@ -19,7 +19,7 @@ A single Cloudflare Worker with two HTTP routes and no gateway connection:
 
 | Route                   | Called by       | Verifies                           | State                          |
 | ----------------------- | --------------- | ---------------------------------- | ------------------------------ |
-| `POST /interactions`    | Discord         | `X-Signature-Ed25519` (public key) | PING + verification done; commands in step 5 |
+| `POST /interactions`    | Discord         | `X-Signature-Ed25519` (public key) | PING + the five /changelog commands |
 | `POST /webhooks/github` | GitHub releases | `X-Hub-Signature-256` (HMAC secret) | done: claim, post, dedupe      |
 | `GET /health`           | you             | —                                  | done                           |
 
@@ -45,12 +45,14 @@ src/index.ts                   router, /interactions, PING, /health
 src/discord/verify.ts          Ed25519 check for /interactions
 src/entry.ts                   release body -> entry, plus entryFromRelease()
 scripts/smoke-interactions.mjs local PING/signature proof, throwaway keypair
+scripts/register-commands.mjs  `npm run register`: guild-scoped command registration
 test/entry.test.ts             parser acceptance tests
 test/embed.test.ts             renderer acceptance tests (caps, ladder, exact payload)
 test/github-verify.test.ts     HMAC check tests
 test/discord-rest.test.ts      REST retry and no-retry tests
 test/store.test.ts             claim/commit tests against real SQLite
 test/webhook.test.ts           /webhooks/github flow: post once, dedupe, failures
+test/commands.test.ts          the five /changelog commands and registration
 test/d1-helper.ts              in-memory SQLite behind a D1-shaped wrapper (tests only)
 
 src/embed.ts                   entry + project -> message payload, with caps
@@ -58,7 +60,7 @@ src/github/verify.ts           HMAC check for /webhooks/github
 src/store.ts                   D1 project lookup, deliveries, claim/commit for posts
 src/discord/rest.ts            authenticated calls, 429/5xx retry
 src/log.ts                     one-line JSON event log
-src/commands.ts                step 5: /changelog post | preview | list | link | ping-role
+src/commands.ts                /changelog post | preview | list | link | ping-role + registration
 ```
 
 ## Run it
@@ -102,6 +104,12 @@ npm run deploy
 Then set the Interactions Endpoint URL to `https://<worker>.workers.dev/interactions`
 in the Developer Portal and confirm Discord accepts it. That is the step 1
 acceptance check, end to end.
+
+Register the slash commands in the server (guild-scoped, so they appear at once):
+
+```bash
+DISCORD_TOKEN=... DISCORD_APPLICATION_ID=... DISCORD_GUILD_ID=... npm run register
+```
 
 ## Limits this repo already encodes
 

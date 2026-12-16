@@ -1,11 +1,13 @@
 /**
  * Worker entry point.
  *
- *   POST /interactions     Ed25519 check + PING; commands arrive in step 5
- *   POST /webhooks/github  HMAC check, release -> entry -> embed -> post (step 4)
+ *   POST /interactions     Ed25519 check, PING, then the five /changelog commands
+ *   POST /webhooks/github  HMAC check, release -> entry -> embed -> post
  *   GET  /health           simple liveness answer
  */
 import { isFromDiscord } from "./discord/verify.ts";
+import { handleCommandInteraction } from "./commands.ts";
+import type { Interaction } from "./commands.ts";
 import { isFromGitHub } from "./github/verify.ts";
 import { postMessage } from "./discord/rest.ts";
 import {
@@ -25,6 +27,14 @@ const PING = 1;
 const PONG = 1;
 const CHANNEL_MESSAGE_WITH_SOURCE = 4;
 const EPHEMERAL = 64;
+
+/** Used when the runtime gives no ExecutionContext (tests); production passes one. */
+const inlineContext = {
+  waitUntil: (promise: Promise<unknown>) => {
+    void promise.catch(() => {});
+  },
+  passThroughOnException: () => {},
+} as unknown as ExecutionContext;
 
 export interface Env {
   DISCORD_PUBLIC_KEY: string;
@@ -208,7 +218,7 @@ async function handleGitHubWebhook(request: Request, env: Env): Promise<Response
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const { pathname } = new URL(request.url);
 
     if (pathname === "/health") {
@@ -229,9 +239,9 @@ export default {
         return new Response("Bad request signature.\n", { status: 401 });
       }
 
-      let interaction: { type?: number };
+      let interaction: Interaction;
       try {
-        interaction = JSON.parse(rawBody);
+        interaction = JSON.parse(rawBody) as Interaction;
       } catch {
         return new Response("Bad request signature.\n", { status: 401 });
       }
@@ -241,15 +251,28 @@ export default {
         return json({ type: PONG });
       }
 
-      // Commands are step 5. Answer as an interaction rather than leaving
-      // Discord to show "This interaction failed".
-      return json({
-        type: CHANNEL_MESSAGE_WITH_SOURCE,
-        data: {
-          content: "Changelog commands are not wired up yet.",
-          flags: EPHEMERAL,
-        },
+      logEvent("info", "interaction.received", {
+        type: interaction.type,
+        command: interaction.data?.name ?? null,
       });
+
+      try {
+        return json(await handleCommandInteraction(interaction, env, ctx ?? inlineContext));
+      } catch (error) {
+        logEvent("error", "interaction.failed", {
+          type: interaction.type,
+          command: interaction.data?.name ?? null,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return json({
+          type: CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {
+            content: "Something went wrong. Check the Worker logs.",
+            flags: EPHEMERAL,
+            allowed_mentions: { parse: [] },
+          },
+        });
+      }
     }
 
     if (pathname === "/webhooks/github") {

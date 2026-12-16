@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "smoke": "node scripts/smoke-interactions.mjs",
+    "register": "node scripts/register-commands.mjs",
     "tail": "wrangler tail",
     "db:init": "wrangler d1 execute trench9-changelog --remote --file=schema/db.sql",
     "db:init:local": "wrangler d1 execute trench9-changelog --local --file=schema/db.sql"

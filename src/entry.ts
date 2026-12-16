@@ -135,7 +135,7 @@ export function parseReleaseBody(raw: string): ParsedBody {
 }
 
 /** `v0.9.4` and `0.9.4` both become `0.9.4`. */
-function versionFromTag(tag: string): string {
+export function normalizeVersion(tag: string): string {
   return tag.trim().replace(/^v(?=\d)/i, "");
 }
 
@@ -155,7 +155,7 @@ function thumbnailFromAssets(assets: ReleaseAsset[] | undefined): string | undef
  * `projectId` is the slug of the project row the repository was matched to.
  */
 export function entryFromRelease(release: ReleasePayload, projectId: string): Entry {
-  const version = versionFromTag(release.tag_name);
+  const version = normalizeVersion(release.tag_name);
   const parsed = parseReleaseBody(release.body ?? "");
   const title = truncate(collapse(release.name ?? "") || `Version ${version}`, LIMITS.title);
   const publishedAt = release.published_at ?? release.created_at ?? null;

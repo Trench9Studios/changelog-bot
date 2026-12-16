@@ -33,6 +33,45 @@ function rowToProject(row: ProjectRow): Project {
   };
 }
 
+/** A project row plus the bookkeeping fields commands read but the renderer does not. */
+export interface StoredProject extends Project {
+  degradedReason: string | null;
+  lastPostAt: string | null;
+}
+
+interface StoredProjectRow extends ProjectRow {
+  degraded_reason: string | null;
+  last_post_at: string | null;
+}
+
+const PROJECT_COLUMNS =
+  "id, display_name, repo, source, channel_id, color, icon_url, ping_role_id, degraded_reason, last_post_at";
+
+function rowToStoredProject(row: StoredProjectRow): StoredProject {
+  return {
+    ...rowToProject(row),
+    degradedReason: row.degraded_reason,
+    lastPostAt: row.last_post_at,
+  };
+}
+
+/** One project by slug, with its degraded reason, for commands. */
+export async function getProject(db: D1Database, id: string): Promise<StoredProject | null> {
+  const row = await db
+    .prepare(`SELECT ${PROJECT_COLUMNS} FROM projects WHERE id = ?`)
+    .bind(id)
+    .first<StoredProjectRow>();
+  return row ? rowToStoredProject(row) : null;
+}
+
+/** Every project, sorted by display name, for autocomplete and /changelog list. */
+export async function listProjects(db: D1Database): Promise<StoredProject[]> {
+  const result = await db
+    .prepare(`SELECT ${PROJECT_COLUMNS} FROM projects ORDER BY display_name, id`)
+    .all<StoredProjectRow>();
+  return (result.results ?? []).map(rowToStoredProject);
+}
+
 /** Finds the project mapped to `owner/name`, or null if the repo is unmapped. */
 export async function findProjectByRepo(
   db: D1Database,
@@ -165,6 +204,145 @@ export async function markPosted(
     )
     .bind(input.projectId)
     .run();
+}
+
+export interface LinkProjectInput {
+  id: string;
+  displayName: string;
+  repo: string | null;
+  source: "github_releases" | "manual";
+  channelId: string;
+  color: number;
+  iconUrl: string | null;
+  pingRoleId?: string | null;
+}
+
+/** Creates or updates a project -> channel mapping; clears any degraded reason. */
+export async function linkProject(db: D1Database, input: LinkProjectInput): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO projects
+         (id, display_name, repo, source, channel_id, color, icon_url, ping_role_id, degraded_reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+       ON CONFLICT(id) DO UPDATE SET
+         display_name = excluded.display_name,
+         repo = excluded.repo,
+         source = excluded.source,
+         channel_id = excluded.channel_id,
+         color = excluded.color,
+         icon_url = excluded.icon_url,
+         degraded_reason = NULL`,
+    )
+    .bind(
+      input.id,
+      input.displayName,
+      input.repo,
+      input.source,
+      input.channelId,
+      input.color,
+      input.iconUrl,
+      input.pingRoleId ?? null,
+    )
+    .run();
+}
+
+/** Sets or clears the role pinged on major entries. */
+export async function setPingRole(
+  db: D1Database,
+  projectId: string,
+  roleId: string | null,
+): Promise<void> {
+  await db
+    .prepare("UPDATE projects SET ping_role_id = ? WHERE id = ?")
+    .bind(roleId, projectId)
+    .run();
+}
+
+/** Sets or clears the project's degraded reason. */
+export async function setDegradedReason(
+  db: D1Database,
+  projectId: string,
+  reason: string | null,
+): Promise<void> {
+  if (reason === null) {
+    await db
+      .prepare("UPDATE projects SET degraded_reason = NULL WHERE id = ?")
+      .bind(projectId)
+      .run();
+    return;
+  }
+  await db
+    .prepare(
+      "UPDATE projects SET degraded_reason = ?, last_error_at = datetime('now') WHERE id = ?",
+    )
+    .bind(reason, projectId)
+    .run();
+}
+
+export interface RecentPost {
+  projectId: string;
+  projectName: string;
+  version: string;
+  title: string;
+  entryKey: string;
+  channelId: string;
+  messageId: string | null;
+  postedAt: string | null;
+}
+
+interface RecentPostRow {
+  project_id: string;
+  project_name: string;
+  version: string;
+  title: string;
+  entry_key: string;
+  channel_id: string;
+  message_id: string | null;
+  posted_at: string | null;
+}
+
+function rowToRecentPost(row: RecentPostRow): RecentPost {
+  return {
+    projectId: row.project_id,
+    projectName: row.project_name,
+    version: row.version,
+    title: row.title,
+    entryKey: row.entry_key,
+    channelId: row.channel_id,
+    messageId: row.message_id,
+    postedAt: row.posted_at,
+  };
+}
+
+const RECENT_POST_SELECT = `SELECT p.project_id, pr.display_name AS project_name, p.version, p.title,
+         p.entry_key, p.channel_id, p.message_id, p.posted_at
+    FROM posts p JOIN projects pr ON pr.id = p.project_id`;
+
+/** Last N live posts, newest first, optionally limited to one project. */
+export async function listRecentPosts(
+  db: D1Database,
+  options: { projectId?: string | null; count: number },
+): Promise<RecentPost[]> {
+  const result = options.projectId
+    ? await db
+        .prepare(
+          `${RECENT_POST_SELECT}
+          WHERE p.state = 'posted' AND p.project_id = ?
+          ORDER BY p.posted_at DESC, p.id DESC
+          LIMIT ?`,
+        )
+        .bind(options.projectId, options.count)
+        .all<RecentPostRow>()
+    : await db
+        .prepare(
+          `${RECENT_POST_SELECT}
+          WHERE p.state = 'posted'
+          ORDER BY p.posted_at DESC, p.id DESC
+          LIMIT ?`,
+        )
+        .bind(options.count)
+        .all<RecentPostRow>();
+  return (result.results ?? []).map(rowToRecentPost);
 }
 
 /** Marks the attempt failed so a later retry can claim the entry again. */
