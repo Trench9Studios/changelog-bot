@@ -9,15 +9,15 @@ compatibility_date = "2026-12-01"
 [vars]
 # Developer Portal -> General Information -> Public Key. Used to verify that
 # every /interactions request really came from Discord.
-DISCORD_PUBLIC_KEY = "0000000000000000000000000000000000000000000000000000000000000000"
+DISCORD_PUBLIC_KEY = "bd741a229a8c2c3cf39a4bf6f6cc64b9ed0102aabb1e94a0bb6e40139e815c03"
 # Application ID. Needed to register slash commands and to read our own user id.
-DISCORD_APPLICATION_ID = "000000000000000000"
+DISCORD_APPLICATION_ID = "1582691682091270176"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "trench9-changelog"
 # Replace after `npx wrangler d1 create trench9-changelog` prints the real id.
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "55818672-f0b5-4126-962e-f33e21ccc074"
 
 # Not enabled in v1: releases arrive by GitHub webhook, which needs no polling.
 # Uncomment only if the v2 `releases.atom` poller described in the plan is built.

@@ -91,10 +91,17 @@ npm run smoke   # the handshake: PING and four rejections against wrangler dev
 `npm run smoke` generates a throwaway Ed25519 key pair, starts `wrangler dev`
 with that public key, signs its own requests and checks six outcomes: a valid
 `PING` gets `{"type": 1}`, a tampered body, a stranger's signature and missing
-headers all get 401, `GET` gets 405, and a valid command gets an ephemeral
-"not wired up yet". Nothing leaves the machine and no token is involved.
+headers all get 401, `GET` gets 405, and a valid signed command gets an
+ephemeral permission-denied answer. Nothing leaves the machine and no token is
+involved.
 
 ## First-time deploy
+
+The live Worker is `trench9-changelog`, served on
+`https://discbot.trench9studios.com` (custom domain) and
+`https://trench9-changelog.trench9studios.workers.dev`. Its public values
+(Discord public key, application ID and D1 database id) are in `wrangler.toml`
+and committed, so a fresh checkout deploys the same bindings.
 
 ```bash
 npx wrangler login
@@ -107,9 +114,10 @@ npx wrangler secret put GITHUB_WEBHOOK_SECRETS
 npm run deploy
 ```
 
-Then set the Interactions Endpoint URL to `https://<worker>.workers.dev/interactions`
-in the Developer Portal and confirm Discord accepts it. That is the step 1
-acceptance check, end to end.
+Then set the Interactions Endpoint URL to
+`https://discbot.trench9studios.com/interactions` (or
+`https://<worker>.workers.dev/interactions`) in the Developer Portal and confirm
+Discord accepts it. That is the step 1 acceptance check, end to end.
 
 Register the slash commands in the server (guild-scoped, so they appear at once):
 

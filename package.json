@@ -2,7 +2,7 @@
   "name": "trench9-changelog-bot",
   "version": "0.0.0",
   "private": true,
-  "description": "Discord changelog bot for Trench 9 Studios projects. Skeleton: config, schema and examples only.",
+  "description": "Discord changelog bot for Trench 9 Studios projects. Cloudflare Worker: GitHub releases to per-project Discord embeds.",
   "type": "module",
   "engines": {
     "node": ">=22"

@@ -1,0 +1,3 @@
+# Keep line endings LF on every platform; the byte-for-byte embed test reads
+# examples/embed-payload.json and depends on LF.
+* text=auto eol=lf
