@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS projects (
   id              TEXT PRIMARY KEY,               -- slug, e.g. "signal-drift"
   display_name    TEXT NOT NULL,                  -- "Signal Drift"
   repo            TEXT,                           -- "owner/name", NULL for manual
+  repo_linked_at  TEXT,                           -- when the current repo was linked (catch-up cutoff)
   source          TEXT NOT NULL DEFAULT 'github_releases'
                   CHECK (source IN ('github_releases', 'manual')),
   channel_id      TEXT NOT NULL,                  -- Discord channel snowflake

@@ -37,21 +37,24 @@ function rowToProject(row: ProjectRow): Project {
 export interface StoredProject extends Project {
   degradedReason: string | null;
   lastPostAt: string | null;
+  repoLinkedAt: string | null;
 }
 
 interface StoredProjectRow extends ProjectRow {
   degraded_reason: string | null;
   last_post_at: string | null;
+  repo_linked_at: string | null;
 }
 
 const PROJECT_COLUMNS =
-  "id, display_name, repo, source, channel_id, color, icon_url, ping_role_id, degraded_reason, last_post_at";
+  "id, display_name, repo, source, channel_id, color, icon_url, ping_role_id, degraded_reason, last_post_at, repo_linked_at";
 
 function rowToStoredProject(row: StoredProjectRow): StoredProject {
   return {
     ...rowToProject(row),
     degradedReason: row.degraded_reason,
     lastPostAt: row.last_post_at,
+    repoLinkedAt: row.repo_linked_at,
   };
 }
 
@@ -222,10 +225,15 @@ export async function linkProject(db: D1Database, input: LinkProjectInput): Prom
   await db
     .prepare(
       `INSERT INTO projects
-         (id, display_name, repo, source, channel_id, color, icon_url, ping_role_id, degraded_reason)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+         (id, display_name, repo, repo_linked_at, source, channel_id, color, icon_url, ping_role_id, degraded_reason)
+       VALUES (?, ?, ?, CASE WHEN ? IS NULL THEN NULL ELSE datetime('now') END, ?, ?, ?, ?, ?, NULL)
        ON CONFLICT(id) DO UPDATE SET
          display_name = excluded.display_name,
+         repo_linked_at = CASE
+           WHEN projects.repo IS excluded.repo THEN projects.repo_linked_at
+           WHEN excluded.repo IS NULL THEN NULL
+           ELSE datetime('now')
+         END,
          repo = excluded.repo,
          source = excluded.source,
          channel_id = excluded.channel_id,
@@ -237,6 +245,7 @@ export async function linkProject(db: D1Database, input: LinkProjectInput): Prom
       input.id,
       input.displayName,
       input.repo,
+      input.repo,
       input.source,
       input.channelId,
       input.color,
@@ -244,6 +253,19 @@ export async function linkProject(db: D1Database, input: LinkProjectInput): Prom
       input.pingRoleId ?? null,
     )
     .run();
+}
+
+/** Current claim state for one entry, used by catch-up to park permanent failures. */
+export async function getPostState(
+  db: D1Database,
+  projectId: string,
+  entryKey: string,
+): Promise<{ state: "claimed" | "posted" | "failed"; error: string | null } | null> {
+  const row = await db
+    .prepare("SELECT state, error FROM posts WHERE project_id = ? AND entry_key = ?")
+    .bind(projectId, entryKey)
+    .first<{ state: "claimed" | "posted" | "failed"; error: string | null }>();
+  return row ?? null;
 }
 
 /** Sets or clears the role pinged on major entries. */

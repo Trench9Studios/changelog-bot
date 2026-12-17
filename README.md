@@ -15,27 +15,33 @@ Failure paths are finished too: a degraded channel (404/403) sets
 `degraded_reason` and logs one line with no retry loop; a 400 logs
 `embed.invalid` with the violating field; a 401 logs `discord.unauthorized` and
 stops; a 429 waits and retries once; 5xx and network errors get three attempts
-with 250 ms then 1 s backoff.
+with 250 ms then 1 s backoff. A scheduled check runs every 15 minutes and posts
+GitHub releases that missed their webhook while the Worker or GitHub was
+down.
 
 ## Shape of the thing
 
-A single Cloudflare Worker with two HTTP routes and no gateway connection:
+A single Cloudflare Worker with two HTTP routes, one cron trigger and no gateway
+connection. It runs on Cloudflare, not on a local PC, so it stays online when
+your computer restarts; no Windows service is needed.
 
-| Route                   | Called by       | Verifies                           | State                          |
+| Route / trigger         | Called by       | Verifies                           | State                          |
 | ----------------------- | --------------- | ---------------------------------- | ------------------------------ |
 | `POST /interactions`    | Discord         | `X-Signature-Ed25519` (public key) | PING + the five /changelog commands |
 | `POST /webhooks/github` | GitHub releases | `X-Hub-Signature-256` (HMAC secret) | done: claim, post, dedupe      |
+| Cron every 15 minutes   | Cloudflare      | —                                  | done: catch-up for missed releases |
 | `GET /health`           | you             | —                                  | done                           |
 
 Changelog entries come from GitHub Releases. Publishing a release will fire the
 webhook, the Worker renders an embed and posts it to the project's channel with
-the bot token.
+the bot token. If a webhook is missed, the cron catch-up finds the release in
+the GitHub API and posts it through the same dedupe path.
 
 ## Layout
 
 ```
 wrangler.toml                  Worker config: public vars, D1 binding
-.dev.vars.example              the two secrets, names only (copy to .dev.vars)
+.dev.vars.example              the secrets, names only (copy to .dev.vars)
 config/projects.example.json   example project -> channel mappings
 schema/db.sql                  D1: projects, deliveries, posts
 schema/entry.schema.json       the normalised changelog entry
@@ -45,7 +51,10 @@ examples/release.json          the release payload that produces it
 examples/release-body.md       how to write a release body
 examples/embed-payload.json    what that entry sends to Discord, byte for byte
 
-src/index.ts                   router, /interactions, PING, /health
+src/index.ts                   router, /interactions, PING, /health, scheduled handler
+src/catchup.ts                 cron catch-up for releases with no webhook
+src/posting.ts                 shared claim/render/post path for webhook and catch-up
+src/github/releases.ts         GitHub Releases API reader for catch-up
 src/discord/verify.ts          Ed25519 check for /interactions
 src/entry.ts                   release body -> entry, plus entryFromRelease()
 scripts/smoke-interactions.mjs local PING/signature proof, throwaway keypair
@@ -56,6 +65,7 @@ test/github-verify.test.ts     HMAC check tests
 test/discord-rest.test.ts      REST retry and no-retry tests
 test/store.test.ts             claim/commit tests against real SQLite
 test/webhook.test.ts           /webhooks/github flow: post once, dedupe, failures
+test/catchup.test.ts           cron catch-up: missed, old, draft, deduped and failed releases
 test/commands.test.ts          the five /changelog commands and registration
 test/failures.test.ts          failure-to-log and degraded-reason mapping
 test/d1-helper.ts              in-memory SQLite behind a D1-shaped wrapper (tests only)
@@ -110,6 +120,7 @@ npm run db:init                                 # apply schema/db.sql
 cp .dev.vars.example .dev.vars                  # fill in the real values
 npx wrangler secret put DISCORD_TOKEN
 npx wrangler secret put GITHUB_WEBHOOK_SECRETS
+npx wrangler secret put GITHUB_TOKEN       # read-only Contents access for private repos
 # DISCORD_PUBLIC_KEY and DISCORD_APPLICATION_ID go in wrangler.toml [vars]
 npm run deploy
 ```
@@ -118,6 +129,21 @@ Then set the Interactions Endpoint URL to
 `https://discbot.trench9studios.com/interactions` (or
 `https://<worker>.workers.dev/interactions`) in the Developer Portal and confirm
 Discord accepts it. That is the step 1 acceptance check, end to end.
+
+## Catch-up after downtime
+
+`wrangler.toml` enables a cron trigger (`*/15 * * * *`). Each run reads up to
+100 newest releases for every linked GitHub project through the GitHub API and
+posts any non-draft release published at or after the repo was linked
+(`projects.repo_linked_at`) that is not already `posted` in `posts`. It posts
+oldest first, skips degraded projects and releases older than the repo link,
+and uses the same claim / commit guard as the webhook, so a late webhook and
+the catch-up cannot double post. Permanent 400 failures stay parked; transient
+failures can be retried on the next run. The check needs `GITHUB_TOKEN`: a
+fine-grained token with **Contents: Read-only** for the linked private repos (a
+classic token with `repo` scope also works). Without the secret the cron logs
+`catchup.skipped` and does nothing. Existing databases need
+`schema/migrations/0001_repo_linked_at.sql` before deploying this version.
 
 Register the slash commands in the server (guild-scoped, so they appear at once):
 
@@ -137,6 +163,6 @@ DISCORD_TOKEN=... DISCORD_APPLICATION_ID=... DISCORD_GUILD_ID=... npm run regist
 
 ## Not here, deliberately
 
-No dashboard, no web UI, no backfill of old releases, no scheduling, no
+No dashboard, no web UI, no backfill of releases older than a project link, no
 cross-posting to other platforms, no gateway connection (so the bot has no
 online presence in the member list). Adding any of those is a plan change first.

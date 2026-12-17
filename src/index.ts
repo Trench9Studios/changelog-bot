@@ -4,23 +4,16 @@
  *   POST /interactions     Ed25519 check, PING, then the five /changelog commands
  *   POST /webhooks/github  HMAC check, release -> entry -> embed -> post
  *   GET  /health           simple liveness answer
+ *   cron trigger           catch-up poll for GitHub releases with no webhook
  */
 import { isFromDiscord } from "./discord/verify.ts";
 import { handleCommandInteraction } from "./commands.ts";
 import type { Interaction } from "./commands.ts";
 import { isFromGitHub } from "./github/verify.ts";
-import { postMessage } from "./discord/rest.ts";
-import {
-  claimPost,
-  findProjectByRepo,
-  markFailed,
-  markPosted,
-  recordDelivery,
-} from "./store.ts";
-import { entryFromRelease } from "./entry.ts";
+import { catchUpReleases } from "./catchup.ts";
+import { postRelease } from "./posting.ts";
+import { findProjectByRepo, recordDelivery } from "./store.ts";
 import type { ReleasePayload } from "./entry.ts";
-import { buildMessage } from "./embed.ts";
-import { degradedReasonFor, failureErrorText, logSendFailure } from "./failures.ts";
 import { logEvent } from "./log.ts";
 
 /** Discord interaction and response types used so far. */
@@ -42,6 +35,8 @@ export interface Env {
   DISCORD_APPLICATION_ID: string;
   DISCORD_TOKEN: string;
   GITHUB_WEBHOOK_SECRETS: string;
+  /** Read access to releases in the private repos, used by the cron catch-up. */
+  GITHUB_TOKEN?: string;
   DB: D1Database;
 }
 
@@ -106,8 +101,6 @@ async function handleGitHubWebhook(request: Request, env: Env): Promise<Response
     return json({ ok: false, error: "missing release or repository" }, 400);
   }
 
-  const started = Date.now();
-
   // The delivery row is a record, not a stop sign: a retry of a failed post
   // has the same GUID and must still be allowed through.
   await recordDelivery(env.DB, deliveryId, event, action);
@@ -118,79 +111,19 @@ async function handleGitHubWebhook(request: Request, env: Env): Promise<Response
     return json({ ok: true, ignored: "unmapped" });
   }
 
-  const entry = entryFromRelease(release, project.id);
-  const entryKey = `release:${release.id}`;
-
-  const claim = await claimPost(env.DB, {
-    projectId: project.id,
-    entryKey,
-    version: entry.version,
-    title: entry.title,
-    entryUrl: entry.url ?? null,
-    channelId: project.channelId,
-  });
-
-  if (claim.outcome === "posted") {
-    logEvent("info", "post.deduped", {
-      project: project.id,
-      entry_key: entryKey,
-      state: "posted",
-      message_id: claim.messageId,
-    });
+  const result = await postRelease(env, project, release);
+  if (result.outcome === "sent") {
+    return json({ ok: true, status: "sent", message_id: result.messageId });
+  }
+  if (result.outcome === "posted") {
     return json({ ok: true, status: "deduped" });
   }
-  if (claim.outcome === "busy") {
-    logEvent("info", "post.deduped", {
-      project: project.id,
-      entry_key: entryKey,
-      state: "claimed",
-    });
+  if (result.outcome === "busy") {
     return json({ ok: true, status: "in_progress" });
   }
 
-  const rendered = buildMessage(entry, project);
-  if (rendered.trimmed) {
-    logEvent("info", "embed.trimmed", {
-      project: project.id,
-      entry_key: entryKey,
-      chars: rendered.chars,
-    });
-  }
-
-  const sent = await postMessage(project.channelId, rendered.payload, {
-    token: env.DISCORD_TOKEN,
-  });
-
-  if (sent.ok) {
-    await markPosted(env.DB, {
-      projectId: project.id,
-      entryKey,
-      messageId: sent.messageId,
-    });
-    logEvent("info", "post.sent", {
-      project: project.id,
-      entry_key: entryKey,
-      channel_id: project.channelId,
-      message_id: sent.messageId,
-      chars: rendered.chars,
-      ms: Date.now() - started,
-    });
-    return json({ ok: true, status: "sent", message_id: sent.messageId });
-  }
-
-  const error = failureErrorText(sent);
-  const degradedReason = degradedReasonFor(sent);
-
-  await markFailed(env.DB, {
-    projectId: project.id,
-    entryKey,
-    error,
-    degradedReason,
-  });
-  logSendFailure({ projectId: project.id, channelId: project.channelId, entryKey }, sent);
-
   // 500 so GitHub keeps the delivery and Devin can redeliver it.
-  return json({ ok: false, error }, 500);
+  return json({ ok: false, error: result.error }, 500);
 }
 
 export default {
@@ -256,5 +189,14 @@ export default {
     }
 
     return new Response("Not found\n", { status: 404 });
+  },
+
+  /** Cron trigger: catch up releases that missed their webhook. */
+  async scheduled(
+    _controller: ScheduledController,
+    env: Env,
+    _ctx: ExecutionContext,
+  ): Promise<void> {
+    await catchUpReleases(env);
   },
 } satisfies ExportedHandler<Env>;

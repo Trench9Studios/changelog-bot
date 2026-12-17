@@ -8,6 +8,8 @@ import { makeTestDb } from "./d1-helper.ts";
 import {
   claimPost,
   findProjectByRepo,
+  getProject,
+  linkProject,
   markFailed,
   markPosted,
   recordDelivery,
@@ -119,6 +121,41 @@ test("claim, busy, failed takeover, posted dedupe and stale takeover", async () 
     .get(post.projectId) as { last_post_at: string | null; degraded_reason: string | null };
   assert.ok(project.last_post_at);
   assert.equal(project.degraded_reason, null); // cleared on success
+});
+
+test("linkProject records repo_linked_at when a repo is added or changed", async () => {
+  const { db, raw } = makeTestDb();
+  raw
+    .prepare(
+      `INSERT INTO projects (id, display_name, repo, source, channel_id, color, created_at)
+       VALUES ('late', 'Late', NULL, 'manual', '1180000000000000001', 5793266, '2026-01-01 00:00:00')`,
+    )
+    .run();
+
+  const base = {
+    id: "late",
+    displayName: "Late",
+    channelId: "1180000000000000001",
+    color: 5793266,
+    iconUrl: null,
+  } as const;
+
+  await linkProject(db, { ...base, repo: "Trench9Studios/late", source: "github_releases" });
+  const first = await getProject(db, "late");
+  assert.ok(first?.repoLinkedAt);
+  assert.notEqual(first?.repoLinkedAt, "2026-01-01 00:00:00");
+
+  raw.prepare("UPDATE projects SET repo_linked_at = '2026-12-17 17:00:00' WHERE id = 'late'").run();
+  await linkProject(db, { ...base, repo: "Trench9Studios/late", source: "github_releases" });
+  assert.equal((await getProject(db, "late"))?.repoLinkedAt, "2026-12-17 17:00:00");
+
+  await linkProject(db, { ...base, repo: "Trench9Studios/other", source: "github_releases" });
+  const changed = await getProject(db, "late");
+  assert.ok(changed?.repoLinkedAt);
+  assert.notEqual(changed?.repoLinkedAt, "2026-12-17 17:00:00");
+
+  await linkProject(db, { ...base, repo: null, source: "manual" });
+  assert.equal((await getProject(db, "late"))?.repoLinkedAt, null);
 });
 
 test("the unique key is per project and entry, so a new entry can claim", async () => {

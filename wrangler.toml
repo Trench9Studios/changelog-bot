@@ -19,7 +19,7 @@ database_name = "trench9-changelog"
 # Replace after `npx wrangler d1 create trench9-changelog` prints the real id.
 database_id = "55818672-f0b5-4126-962e-f33e21ccc074"
 
-# Not enabled in v1: releases arrive by GitHub webhook, which needs no polling.
-# Uncomment only if the v2 `releases.atom` poller described in the plan is built.
-# [triggers]
-# crons = ["*/15 * * * *"]
+# Scheduled catch-up: posts releases that missed their GitHub webhook while the
+# Worker or GitHub was unavailable. Every 15 minutes.
+[triggers]
+crons = ["*/15 * * * *"]

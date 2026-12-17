@@ -7,3 +7,7 @@ DISCORD_TOKEN=
 # One or more GitHub webhook secrets, comma-separated. Generate per repo with:
 #   openssl rand -hex 32
 GITHUB_WEBHOOK_SECRETS=
+
+# GitHub token for the scheduled catch-up check. Fine-grained PAT with
+# Contents: Read-only access to the linked repos (classic: repo scope).
+GITHUB_TOKEN=
