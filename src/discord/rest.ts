@@ -22,6 +22,12 @@ export const USER_AGENT = "DiscordBot (https://trench9.studio, 1.0)";
 export const RETRY_DELAYS_MS = [250, 1000, 3000] as const;
 /** Total tries for a 5xx or network error: first try + 2 retries. */
 export const MAX_ATTEMPTS = 3;
+/**
+ * Waits before retrying an edit of the original interaction response when
+ * Discord answers 404. HTTP interaction follow-ups can briefly return 404
+ * before Discord has registered the deferred response.
+ */
+export const ORIGINAL_RETRY_DELAYS_MS = [400, 1000, 2000, 3000] as const;
 
 export type SendFailureKind =
   | "unauthorized"
@@ -242,6 +248,20 @@ export async function editOriginalResponse(
     "content-type": "application/json",
     "user-agent": options.userAgent ?? USER_AGENT,
   };
-  const result = await requestDiscord(url, "PATCH", headers, JSON.stringify(payload), options);
+  const sleep =
+    options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const bodyText = JSON.stringify(payload);
+  let result = await requestDiscord(url, "PATCH", headers, bodyText, options);
+  for (const delay of ORIGINAL_RETRY_DELAYS_MS) {
+    if (result.ok || !isRetryableOriginalEdit(result)) break;
+    await sleep(delay);
+    result = await requestDiscord(url, "PATCH", headers, bodyText, options);
+  }
   return result.ok ? { ok: true } : result;
+}
+
+/** 404 Unknown Webhook and 401 Invalid Webhook Token can be transient right after a defer. */
+function isRetryableOriginalEdit(failure: DiscordFailure): boolean {
+  if (failure.kind === "not_found") return true;
+  return failure.kind === "unauthorized" && failure.code === 50027;
 }

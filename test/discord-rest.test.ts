@@ -5,7 +5,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { editOriginalResponse, MAX_ATTEMPTS, postMessage, RETRY_DELAYS_MS } from "../src/discord/rest.ts";
+import {
+  editOriginalResponse,
+  MAX_ATTEMPTS,
+  ORIGINAL_RETRY_DELAYS_MS,
+  postMessage,
+  RETRY_DELAYS_MS,
+} from "../src/discord/rest.ts";
 
 interface Call {
   url: string;
@@ -170,6 +176,102 @@ test("editOriginalResponse PATCHes the interaction webhook without a bot token",
   const headers = calls[0].init.headers as Record<string, string>;
   assert.equal("authorization" in headers, false);
   assert.deepEqual(JSON.parse(String(calls[0].init.body)), { content: "Done." });
+});
+
+test("editOriginalResponse retries a 404 until Discord registers the deferred response", async () => {
+  const { impl, calls } = fakeFetch([
+    jsonResponse(404, { code: 10015, message: "Unknown Webhook" }),
+    jsonResponse(404, { code: 10015, message: "Unknown Webhook" }),
+    jsonResponse(200, { id: "orig-1" }),
+  ]);
+  const sleeps: number[] = [];
+  const result = await editOriginalResponse(
+    "app-1",
+    "interaction-token",
+    { content: "Done." },
+    {
+      fetch: impl,
+      sleep: async (ms: number) => {
+        sleeps.push(ms);
+        return;
+      },
+    },
+  );
+
+  assert.deepEqual(result, { ok: true });
+  assert.equal(calls.length, 3);
+  assert.deepEqual(sleeps, [ORIGINAL_RETRY_DELAYS_MS[0], ORIGINAL_RETRY_DELAYS_MS[1]]);
+});
+
+test("editOriginalResponse gives up after its 404 retry budget", async () => {
+  const { impl, calls } = fakeFetch([jsonResponse(404, { code: 10015, message: "Unknown Webhook" })]);
+  const sleeps: number[] = [];
+  const result = await editOriginalResponse(
+    "app-1",
+    "interaction-token",
+    { content: "Done." },
+    {
+      fetch: impl,
+      sleep: async (ms: number) => {
+        sleeps.push(ms);
+        return;
+      },
+    },
+  );
+
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.kind, "not_found");
+    assert.equal(result.status, 404);
+  }
+  assert.equal(calls.length, 1 + ORIGINAL_RETRY_DELAYS_MS.length);
+  assert.deepEqual(sleeps, [...ORIGINAL_RETRY_DELAYS_MS]);
+});
+
+test("editOriginalResponse retries a transient 401 Invalid Webhook Token (50027)", async () => {
+  const { impl, calls } = fakeFetch([
+    jsonResponse(401, { code: 50027, message: "Invalid Webhook Token" }),
+    jsonResponse(200, { id: "orig-1" }),
+  ]);
+  const sleeps: number[] = [];
+  const result = await editOriginalResponse(
+    "app-1",
+    "interaction-token",
+    { content: "Done." },
+    {
+      fetch: impl,
+      sleep: async (ms: number) => {
+        sleeps.push(ms);
+        return;
+      },
+    },
+  );
+
+  assert.deepEqual(result, { ok: true });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(sleeps, [ORIGINAL_RETRY_DELAYS_MS[0]]);
+});
+
+test("editOriginalResponse does not retry a permanent 401", async () => {
+  const { impl, calls } = fakeFetch([jsonResponse(401, { code: 0, message: "401: Unauthorized" })]);
+  const sleeps: number[] = [];
+  const result = await editOriginalResponse(
+    "app-1",
+    "interaction-token",
+    { content: "Done." },
+    {
+      fetch: impl,
+      sleep: async (ms: number) => {
+        sleeps.push(ms);
+        return;
+      },
+    },
+  );
+
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.kind, "unauthorized");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(sleeps, []);
 });
 
 test("401, 403 and 404 are never retried", async () => {

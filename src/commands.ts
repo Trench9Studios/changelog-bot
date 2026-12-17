@@ -291,6 +291,22 @@ async function handlePost(
   return { type: DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE, data: { flags: EPHEMERAL } };
 }
 
+async function replyToOriginal(interaction: Interaction, projectId: string, content: string) {
+  const result = await editOriginalResponse(interaction.application_id, interaction.token, {
+    content,
+    allowed_mentions: { parse: [] },
+  });
+  if (!result.ok) {
+    logEvent("error", "interaction.reply_failed", {
+      project: projectId,
+      kind: result.kind,
+      status: result.status,
+      error: failureErrorText(result),
+    });
+  }
+  return result;
+}
+
 async function runPost(
   interaction: Interaction,
   project: StoredProject,
@@ -299,11 +315,7 @@ async function runPost(
 ): Promise<void> {
   const entryKey = `manual:${entry.version}`;
   const started = Date.now();
-  const reply = (content: string) =>
-    editOriginalResponse(interaction.application_id, interaction.token, {
-      content,
-      allowed_mentions: { parse: [] },
-    });
+  const reply = (content: string) => replyToOriginal(interaction, project.id, content);
 
   try {
     const claim = await claimPost(env.DB, {
@@ -532,11 +544,7 @@ async function runLink(
   },
   env: CommandEnv,
 ): Promise<void> {
-  const reply = (content: string) =>
-    editOriginalResponse(interaction.application_id, interaction.token, {
-      content,
-      allowed_mentions: { parse: [] },
-    });
+  const reply = (content: string) => replyToOriginal(interaction, input.id, content);
 
   try {
     await linkProject(env.DB, input);
@@ -562,6 +570,11 @@ async function runLink(
 
     const sent = await postMessage(input.channelId, sample, { token: env.DISCORD_TOKEN });
     if (sent.ok) {
+      logEvent("info", "link.sample_posted", {
+        project: input.id,
+        channel_id: input.channelId,
+        message_id: sent.messageId,
+      });
       await reply(
         `Linked ${input.displayName} (${input.id}) to <#${input.channelId}>. The sample message is in the channel.`,
       );
